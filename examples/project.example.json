@@ -3,7 +3,7 @@
   "cluster": "example-cluster",
   "local_source": "D:/Research/example-solver",
   "remote_source": "/home/researcher/projects/example-solver",
-  "remote_runs": "/home/researcher/runs/example-solver",
+  "remote_runs": "/home/researcher/runs/.execution_records/example-solver",
   "local_results": "D:/ClusterOutputs/example-solver",
   "command": ["bash", "run_case.sh", "-i", "{input}"],
   "check_command": ["python", "-m", "unittest", "discover", "-s", "tests"],

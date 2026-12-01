@@ -12,7 +12,7 @@ import uuid
 
 from .snapshot import expand, verify
 from .storage import FlowError, digest, execution_path, lock, record, relative_path, save_record
-from .naming import recorded_job_name
+from .naming import execution_comment, recorded_job_name
 
 
 def checked(remote, arguments):
@@ -181,8 +181,17 @@ def job_name(data):
 
 
 def identity_matches(details, data):
-    match = re.search(r"(?:^|\s)JobName=(\S+)", details)
-    return match is not None and match.group(1) == job_name(data)
+    name = re.search(r"(?:^|\s)JobName=(\S+)", details)
+    if name is None or name.group(1) != job_name(data):
+        return False
+    if "job_comment" not in data:
+        return True
+    comment = re.search(r"(?:^|\s)Comment=(\S+)", details)
+    return comment is not None and comment.group(1) == data["job_comment"]
+
+
+def scheduler_stdout(data):
+    return data["remote_run"] + "/logs/slurm-%j.out"
 
 
 def job_status(remote, job):
@@ -248,7 +257,10 @@ def submit(project, data, remote):
         remote.write(script_path, script, mode=0o500)
     elif remote.read(script_path) != script:
         raise FlowError("Remote launch script conflicts with this execution.")
-    arguments = ["sbatch", "--hold", "--parsable", "--job-name=" + job_name(data), "--comment=clusterflow:" + data["execution_id"], "--chdir=" + data["remote_code"], "--output=" + data["remote_run"] + "/logs/slurm-%j.out", "--error=" + data["remote_run"] + "/logs/slurm-%j.err"]
+    arguments = ["sbatch", "--hold", "--parsable", "--job-name=" + job_name(data),
+                 "--comment=" + execution_comment(data["execution_id"]),
+                 "--chdir=" + data["remote_code"], "--output=" + scheduler_stdout(data),
+                 "--error=" + data["remote_run"] + "/logs/slurm-%j.err"]
     options = {"partition": "partition", "account": "account", "tasks": "ntasks", "nodes": "nodes", "cpus_per_task": "cpus-per-task", "memory_mb": "mem", "nodelist": "nodelist", "time": "time"}
     for key, option in options.items():
         if key in config:
@@ -286,13 +298,26 @@ def reconcile(project, data, remote):
     if data["state"] not in ("SUBMITTING", "SUBMIT_UNKNOWN"):
         raise FlowError("This execution has no ambiguous submission to reconcile.")
     name = job_name(data)
-    queued = checked(remote, ["squeue", "-h", "--name", name, "-o", "%i|%j"])
-    code, history, _ = remote.exec(["sacct", "-X", "-n", "-P", "--starttime", data["created"][:10], "--name", name, "--format=JobIDRaw,JobName%100"])
+    comment = data.get("job_comment")
+    queue_format = "%i|%j|%k" if comment is not None else "%i|%j"
+    history_format = "JobIDRaw,JobName%100,StdOut%4096" if comment is not None else "JobIDRaw,JobName%100"
+    queued = checked(remote, ["squeue", "-h", "--name", name, "-o", queue_format])
+    code, history, _ = remote.exec(["sacct", "-X", "-n", "-P", "--starttime", data["created"][:10],
+                                    "--name", name, "--format=" + history_format])
     matches = set()
-    for line in (queued + "\n" + (history if code == 0 else "")).splitlines():
-        parts = line.strip().split("|")
-        if len(parts) >= 2 and parts[1] == name and re.fullmatch(r"\d+", parts[0]):
-            matches.add(parts[0])
+    for source, output in (("queue", queued), ("accounting", history if code == 0 else "")):
+        for line in output.splitlines():
+            parts = line.strip().split("|", 2)
+            if len(parts) < 2 or parts[1] != name or not re.fullmatch(r"\d+", parts[0]):
+                continue
+            job = parts[0]
+            if comment is None:
+                matches.add(job)
+            elif len(parts) == 3:
+                stdout = scheduler_stdout(data)
+                valid = (comment,) if source == "queue" else (stdout, stdout.replace("%j", job))
+                if parts[2] in valid:
+                    matches.add(job)
     if len(matches) != 1:
         raise FlowError("Submission remains ambiguous (zero or multiple matches). Do not resubmit; inspect the scheduler with the administrator.")
     data["job_id"] = matches.pop()
@@ -312,10 +337,23 @@ def cancel(project, data, remote):
     return {"requested": True, "job_id": data["job_id"], "note": "Cancellation requested, not yet confirmed."}
 
 
+def result_directory(project, data):
+    results = Path(project["local_results"])
+    if "job_comment" not in data:
+        return results / data["run_id"] / data["execution_id"]
+    job = data.get("job_id")
+    if job is None:
+        return execution_path(project, data["execution_id"]) / "downloads"
+    if not re.fullmatch(r"\d+", job):
+        raise FlowError("Invalid recorded Slurm job ID.")
+    case = data["created"][:10].replace("-", "") + "_" + job_name(data).rstrip(".")
+    return results / case / job
+
+
 def download(project, data, remote, groups=None, max_bytes=64 * 1024 * 1024, remote_dir=None):
     base = remote_dir or data["remote_run"]
     requested = groups or ["inputs", "input", "data", "logs", "log"]
-    directory = Path(project["local_results"]) / data["run_id"] / data["execution_id"]
+    directory = result_directory(project, data)
     transfers = []
     used = 0
 
@@ -358,7 +396,9 @@ def download(project, data, remote, groups=None, max_bytes=64 * 1024 * 1024, rem
 
 
 def progress(project, data):
-    directory = Path(project["local_results"]) / data["run_id"] / data["execution_id"]
+    directory = result_directory(project, data)
+    if "job_comment" in data and not directory.exists():
+        directory = execution_path(project, data["execution_id"]) / "downloads"
     result = []
     for path in sorted(directory.rglob("*.csv")) if directory.exists() else []:
         if path.stat().st_size > 64 * 1024 * 1024:

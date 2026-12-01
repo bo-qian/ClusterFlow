@@ -16,8 +16,8 @@ def readable_label(project, input_path, label=None):
     return value[:64].rstrip("_.-")
 
 
-def scheduler_name(label, execution):
-    return label + "_" + execution.rsplit("_", 1)[-1]
+def execution_comment(execution):
+    return "clusterflow:" + execution
 
 
 def recorded_job_name(data):

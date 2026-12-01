@@ -28,6 +28,9 @@ class FakeRemote:
         self.lose_response = False
         self.reject = False
         self.node_state = "idle"
+        self.other_queued = ""
+        self.other_history = ""
+        self.history_only = False
 
     def exists(self, path):
         return path in self.files or path in self.directories
@@ -71,22 +74,30 @@ class FakeRemote:
                 return 1, "", "rejected"
             self.job = "1234"
             self.name = next(value.split("=", 1)[1] for value in arguments if value.startswith("--job-name="))
+            self.comment = next(value.split("=", 1)[1] for value in arguments if value.startswith("--comment="))
+            self.stdout = next(value.split("=", 1)[1] for value in arguments if value.startswith("--output="))
             if self.lose_response:
                 raise FlowError("response lost")
             return 0, self.job + ";example\n", ""
         if arguments[:3] == ["scontrol", "show", "job"]:
-            return 0, f"JobId=1234 JobName={self.name} JobState={self.state} Reason={'JobHeldUser' if self.held else 'None'} TimeLimit=UNLIMITED", ""
+            return 0, (f"JobId=1234 JobName={self.name} JobState={self.state} "
+                       f"Reason={'JobHeldUser' if self.held else 'None'} "
+                       f"TimeLimit=UNLIMITED Comment={self.comment}"), ""
         if arguments[:2] == ["scontrol", "release"]:
             self.held = False
             self.state = "RUNNING"
             return 0, "", ""
         if arguments[0] == "squeue":
             if "--name" in arguments:
-                return 0, f"1234|{self.name}\n" if self.job else "", ""
+                suffix = f"|{self.comment}" if "%i|%j|%k" in arguments and self.job else ""
+                row = f"1234|{self.name}{suffix}\n" if self.job and not self.history_only else ""
+                return 0, row + self.other_queued, ""
             return 0, f"1234|{self.state}|node1|0:01|UNLIMITED\n" if self.state in ("PENDING", "RUNNING") else "", ""
         if arguments[0] == "sacct":
             if "--name" in arguments:
-                return 0, f"1234|{self.name}\n" if self.job else "", ""
+                suffix = f"|{self.stdout}" if self.job and any("StdOut" in arg for arg in arguments) else ""
+                row = f"1234|{self.name}{suffix}\n" if self.job else ""
+                return 0, row + self.other_history, ""
             return 0, f"1234|{self.state}|0:0|00:01|UNLIMITED\n", ""
         if arguments[0] == "scancel":
             self.state = "CANCELLED"
@@ -126,6 +137,8 @@ class WorkflowTests(unittest.TestCase):
         csv = b"Step,Sim_Time,Energy\n1,0.1,5\n2,0.2,4\n3,0.3"
         self.remote.write(data["remote_run"] + "/data/energy.csv", csv)
         download = jobs.download(self.project, data, self.remote)
+        self.assertEqual(Path(download["directory"]).relative_to(self.project["local_results"]).as_posix(),
+                         data["created"][:10].replace("-", "") + "_demo_input/1234")
         self.assertEqual(len(download["files"]), 1)
         self.assertEqual(jobs.progress(self.project, data)[0]["latest_complete_row"]["Step"], "2")
         jobs.cancel(self.project, data, self.remote)
@@ -250,7 +263,7 @@ class WorkflowTests(unittest.TestCase):
         self.remote.write(data["remote_run"] + "/data/large.csv", b"12345")
         with self.assertRaises(FlowError):
             jobs.download(self.project, data, self.remote, max_bytes=4)
-        self.assertFalse(Path(self.project["local_results"], data["run_id"], data["execution_id"], "data/large.csv").exists())
+        self.assertFalse((jobs.result_directory(self.project, data) / "data/large.csv").exists())
 
     def test_only_explicit_groups_download_large_fields(self):
         data = self.synced()

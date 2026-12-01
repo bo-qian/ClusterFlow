@@ -109,7 +109,7 @@ clusterflow submit example-simulation EXECUTION --yes
 
 Replace `EXECUTION` with the returned `execution_id`. `prepare` copies real bytes (including uncommitted changes), freezes launch settings and runs the project's check command. File/aggregate limits are 64/512 MiB. It excludes secrets, VTK/HDF5/Exodus-like fields and common caches/results; extra `exclude` globs apply to files. No source tests or expected baselines are automatically modified. Failed checks retain local failure logs but produce no submit-ready record. Later local source edits do not affect this execution.
 
-`--label` is a 1–64 character portable case description: ASCII letters, digits, underscores, hyphens and dots, starting with a letter or digit. Include scientific context such as model, case, mesh and `dt0p01`; do not collapse decimals to ambiguous `dt001`. If omitted, the label is derived from the project name and input stem. New scheduler names combine the label with a 12-character uniqueness suffix; both label and exact job name are frozen in the checked manifest and preview. The full UTC-based `execution_id` remains unchanged for tracking. Existing records without the new naming metadata retain their historical `cf_<execution_id>` job identity, including reconciliation and guarded release/cancellation.
+`--label` is a 1–64 character portable case description: ASCII letters, digits, underscores, hyphens and dots, starting with a letter or digit. Include scientific context such as model, case, mesh and `dt0p01`. If omitted, the label is derived from the project name and input stem. For new preparations the label is the exact Slurm job name. The checked manifest freezes the label, job name and internal Slurm comment. Earlier preparations retain their recorded names and identity checks, including names with a suffix and historical `cf_<execution_id>` names.
 
 These names never change application output IDs. Keep the scientific program's existing rules; for programs whose default is the first Slurm job number, leave that default in place rather than inserting a descriptive input `run_id`. Explicit user-requested IDs and application restart requirements take precedence. The tool does not parse/rewrite the input to change IDs, and an upgrade does not rename live jobs, inputs or output directories. See [naming examples](../examples/naming.md).
 
@@ -126,7 +126,7 @@ clusterflow release example-simulation EXECUTION --yes
 clusterflow cancel example-simulation EXECUTION --yes
 ```
 
-A lost `sbatch` response leaves `SUBMIT_UNKNOWN`. Do not run a new submission to “try again”. Reconcile by the unique job name in queue/accounting. Zero/multiple matches remain blocked; do not reset the record by hand. A recovered held job needs explicit release. If Slurm accounting is unavailable, completed-job state may be `UNKNOWN`; that is not success. Cancellation verifies the recorded job name and reports a request, not already-confirmed cancellation.
+A lost `sbatch` response leaves `SUBMIT_UNKNOWN`. Do not resubmit it. For new preparations, reconciliation checks the job name and the execution comment in the live queue or the execution-specific stdout path in accounting. This also works on installations that omit job comments from accounting. Zero/multiple verified matches remain ambiguous. A recovered held job needs explicit release. Release and cancellation verify the recorded job name and execution comment for new preparations. Cancellation reports a request, with the terminal state verified separately.
 
 ## Retrieve results and inspect progress
 
@@ -137,6 +137,8 @@ clusterflow download example-simulation EXECUTION --remote-dir /explicit/applica
 ```
 
 Default groups are directories `inputs`, `input`, `data`, `logs`, `log` beneath the execution run directory, capped at 64 MiB in total. Explicit `--groups` and size cap allow larger image/field directories. Symlinks and unsafe paths are rejected. Each file is read completely, sized/hashed, then atomically replaces its corresponding local result file; already completed files are retained if a later file fails. Concurrently written remote files can require another download. Source input is already retained locally in the snapshot even if the application did not create an `inputs/` output group.
+
+For new preparations with a confirmed Slurm job, downloaded files go to `local_results/YYYYMMDD_<label>/<job_id>`, using the UTC preparation date. Downloads before a job number is available stay with the internal execution record. Earlier preparations retain their original local paths. Set the application's remote result directory explicitly when preparing the input and keep ClusterFlow's `remote_runs` under a hidden execution-record root. `--remote-dir` selects where to read application outputs.
 
 `progress` reports the latest structurally complete row of each local CSV, including model-specific column names unchanged. It does not silently infer physical correctness from a row or replace scheduler status with file timestamps. Logs, NaNs and convergence failures still need interpretation by the AI/user.
 

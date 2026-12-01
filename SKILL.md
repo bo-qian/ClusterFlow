@@ -16,8 +16,9 @@ Use existing personal connection/project profiles first. For a new member, `init
 ## Job names and application output IDs
 
 - Give each new scientific case a readable `prepare --label`, including the model, study/case, mesh and time step when relevant, for example `MODEL_G1_240x160_dt0p01`. Use `p` as a decimal separator in labels rather than ambiguous strings such as `dt001`.
-- The scheduler name is the readable label plus a short uniqueness suffix. Keep the full immutable execution ID for internal records; do not use that opaque ID as the human case description. Without an explicit label, the tool derives one from the project and input filename.
+- Use the readable label as the entire Slurm job name. ClusterFlow stores the immutable execution ID in internal records and the Slurm comment. Without an explicit label, the tool derives one from the project and input filename.
 - Application run/output IDs belong to the scientific program. Follow its existing naming rules: if its default is the first Slurm job number, preserve that default. Do not insert a custom application `run_id` merely to make a descriptive label; use the ClusterFlow label instead. Explicit user-requested IDs and compatible restarts remain supported. ClusterFlow never rewrites the input's run ID.
+- Before submitting, verify the application has an explicit, readable output directory. Keep ClusterFlow execution directories under a hidden record root. Downloads for newly prepared jobs use a dated label and the numeric Slurm job ID.
 - Existing jobs keep their recorded names, IDs and output paths. A tool update must preserve their query/reconcile/release/cancel identity checks. Do not rename live scheduler jobs or move live result directories just to apply the new convention.
 - Distinguish the readable label, scheduler job name/number, ClusterFlow execution ID, and application run ID in summaries and dashboards. Record the mapping instead of calling them the same identifier.
 
